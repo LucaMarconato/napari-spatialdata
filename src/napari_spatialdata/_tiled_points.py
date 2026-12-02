@@ -139,17 +139,17 @@ class TiledPointsLoader:
 
     def count(self, lo: np.ndarray | None = None, hi: np.ndarray | None = None) -> int:
         bmin, bmax = self._index_box(lo, hi)
-        if self.features and self.feature_key in self.index.metadata.feature_keys:
+        # the points expected inside the view, all features (the tiles of the coarse bands are larger than the view)
+        n_view = int(round(self.index.estimate_count(bmin, bmax, 0)))
+        if self.features and self.feature_key == self.index.metadata.feature_key:
+            # the feature index has no tiles: it gives the points of the features in the whole dataset; the points of
+            # the features in view are at most the smaller of the two counts
             cats = self.index.categories(self.feature_key)
             lut = {c: i for i, c in enumerate(cats)}
             codes = [lut[f] for f in self.features if f in lut]
-            s, e = self.index.feature_ranges(self.feature_key, codes, bmin, bmax, 0)
-        else:
-            if hasattr(self.index, "estimate_count"):
-                # the points expected inside the view (the tiles of the coarse bands are larger than the view)
-                return int(round(self.index.estimate_count(bmin, bmax, 0)))
-            s, e = self.index.tile_ranges(bmin, bmax, 0)
-        return int(np.sum(e - s))
+            s, e = self.index.feature_ranges(codes, 0)
+            return min(n_view, int(np.sum(e - s)))
+        return n_view
 
     def load(self, lo: np.ndarray | None = None, hi: np.ndarray | None = None) -> pd.DataFrame:
         """Points in the box [lo, hi] (layer axis order; None = everything), at most about max_points."""
@@ -168,7 +168,7 @@ class TiledPointsLoader:
         # the categories they use, so without this the categories (and the colors derived from their order) would
         # change with the view
         fk = self.feature_key
-        if fk is not None and fk in df.columns and fk in self.index.metadata.feature_keys:
+        if fk is not None and fk in df.columns and fk == self.index.metadata.feature_key:
             df[fk] = pd.Categorical(df[fk].astype(str), categories=self._global_categories())
         self.last_query = {"n_in_view": n, "budget": budget, "n_loaded": len(df), "box": (lo, hi)}
         return df
@@ -311,7 +311,7 @@ def get_shapes_spatial_index(sdata: SpatialData, name: str) -> Any:
     attrs = zarr.open_group(path, mode="r").attrs.asdict()
     if "spatial_index" not in attrs:
         return None
-    table = attrs["spatial_index"].get("spatialdata_extra", {}).get("table", {}).get("name")
+    table = attrs["spatial_index"].get("table")
     return ShapesSpatialIndex(path, Path(sdata.path) / "tables" / table if table else None)
 
 
